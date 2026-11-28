@@ -1,0 +1,11 @@
+{
+  "id": "com.example.tvhome",
+  "version": "1.0.0",
+  "vendor": "Personal",
+  "type": "web",
+  "main": "index.html",
+  "title": "TV Home",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "disableBackHistoryAPI": true
+}

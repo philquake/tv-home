@@ -1,0 +1,5 @@
+# holds the TMDB API key
+tv-home/config.js
+# packaged app contains config.js
+*.ipk
+.DS_Store

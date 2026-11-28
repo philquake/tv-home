@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>TV Home</title>
+<style>
+  body { margin:0; width:1920px; height:1080px; overflow:hidden; position:relative; color:#fff;
+         font-family:Inter,"LG Smart UI",sans-serif; background:#0a0a0f; }
+  /* 96px / 54px is the TV safe area */
+  #hero, #shade { position:absolute; top:0; left:0; width:1920px; height:640px; }
+  #hero { background:#1c2340 center 20% / cover no-repeat; transition:background-image .6s; }
+  #shade { background:linear-gradient(90deg,#0a0a0fe6,#0a0a0f33 70%), linear-gradient(#0a0a0f66,#0a0a0f00 40%,#0a0a0f); }
+  header { position:absolute; top:54px; left:96px; right:96px; display:flex; justify-content:space-between; font-size:30px; }
+  #heroText { position:absolute; top:150px; left:96px; width:1000px; }
+  h1 { margin:0 0 16px; font-size:72px; line-height:1.1; max-height:160px; overflow:hidden; }
+  #desc { margin:0; font-size:30px; line-height:1.4; max-height:126px; overflow:hidden; color:#e2e8f0; }
+  #view { position:absolute; top:470px; left:0; width:1920px; height:556px; overflow:hidden; }
+  #rows { position:relative; padding-top:6px; transition:transform .25s ease-out; }
+  section { padding-bottom:20px; }
+  h2 { margin:0 96px 2px; font-size:30px; font-weight:600; }
+  .track { display:flex; gap:32px; overflow:hidden; padding:22px 96px; scroll-padding:0 96px; }
+  button { flex:none; border:0; border-radius:16px; color:#fff; background:#1e2233; cursor:pointer; padding:0;
+           font:700 30px Inter,"LG Smart UI",sans-serif; transition:transform .2s ease-out; }
+  button:focus { outline:5px solid #fff; outline-offset:3px; transform:scale(1.07); }
+  .app { font-size:26px; width:280px; height:130px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; }
+  .app svg, .app img { width:62px; height:62px; border-radius:12px; }
+  .app svg { fill:none; stroke:#fff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .poster { width:210px; height:315px; background-size:cover; background-position:center; overflow:hidden; font-size:26px; }
+  .poster.art { font-size:0; } /* title stays as the accessible name */
+  #msg { position:absolute; left:96px; right:420px; bottom:14px; font-size:24px; text-shadow:0 0 8px #000; }
+  #footer { position:absolute; right:96px; bottom:10px; display:flex; gap:20px; }
+  #footer button { font-size:22px; padding:8px 20px; }
+  .app.held { outline:6px dashed #ffd54a; transform:translateY(-14px) scale(1.1); }
+  #credits { position:absolute; top:0; left:0; width:1920px; height:1080px; background:#0a0a0ff7; z-index:2;
+             display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:34px; gap:24px; }
+  #credits[hidden] { display:none; }
+  #credits button { padding:16px 48px; }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<div id="hero"></div><div id="shade"></div>
+<header><span id="date"></span><span id="clock"></span></header>
+<div id="heroText"><h1 id="title"></h1><p id="desc"></p></div>
+<main id="view"><div id="rows"></div></main>
+<div id="msg" role="status"></div>
+<div id="footer"><button id="reorder">Reorder</button><button id="about">About</button></div>
+<div id="credits" role="dialog" aria-modal="true" aria-label="About" hidden>
+  <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+  <p>Film and TV data and images: TMDB (themoviedb.org)</p>
+  <p>Streaming service availability: JustWatch</p>
+  <button id="close">Close</button>
+</div>
+<script src="config.js"></script>
+<script>
+// [label, webOS app id, tile colour, hero line, TMDB provider name]. Ids can differ by region.
+const APPS = [
+  ['Netflix', 'netflix', '#b20710', 'Series and films', /^Netflix$/],
+  ['Prime Video', 'amazon', '#0f6e9e', 'Films and shows from Amazon', /^Amazon Prime Video$/],
+  ['Disney+', 'com.disney.disneyplus-prod', '#0e2a6b', 'Disney, Pixar, Marvel and Star Wars', /^Disney Plus$/],
+  ['Apple TV', 'com.apple.appletv', '#333', 'Apple originals and your purchases', /^Apple TV( ?\+| Plus)?$/],
+  ['HBO Max', 'com.wbd.stream', '#4b1d8f', 'HBO series and films', /^HBO Max$/],
+  ['YouTube', 'youtube.leanback.v4', '#c00', 'Videos, music and live streams'],
+  ['Spotify', 'spotify-beehive', '#147a38', 'Music and podcasts'],
+  ['Apple Music', 'com.apple.applemusic', '#a8213f', 'Songs, albums and playlists'],
+  ['Web Browser', 'com.webos.app.browser', '#5a4a8a', 'Browse the web on your TV'],
+  ['Live TV', 'com.webos.app.livetv', '#7a5a1e', 'Broadcast channels'],
+];
+// own line drawings, used when TMDB has no logo for the app
+const TV = '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/>';
+const PLAY = '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z"/>';
+const GLYPHS = {
+  'Apple Music': '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+  'Apple TV': '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/>',
+  YouTube: PLAY,
+  Spotify: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  'Web Browser': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  'Live TV': TV,
+};
+function addGraphic(b, name) {
+  const logo = data.logos && data.logos[name];
+  if (logo) {
+    const img = document.createElement('img');
+    img.alt = ''; img.src = IMG + 'w92' + logo;
+    img.onerror = () => { img.outerHTML = svg(name); }; // offline: fall back to the drawing
+    b.prepend(img);
+  } else b.insertAdjacentHTML('afterbegin', svg(name));
+}
+const svg = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (GLYPHS[name] || PLAY) + '</svg>';
+const API = 'https://api.themoviedb.org/3/';
+const IMG = 'https://image.tmdb.org/t/p/';
+const CACHE = 'tvhome-v1';
+const $ = (id) => document.getElementById(id);
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let data = { services: {} }; // services: { appLabel: [item] }
+let grid = [];       // buttons, one array per row
+let pos = [0, 0];    // focused [row, column]
+let slides = [], slide = 0, fallback = APPS[0];
+
+function launch(name, id) {
+  $('msg').textContent = 'Opening ' + name + '…';
+  if (!window.PalmServiceBridge) { $('msg').textContent = name + ' (' + id + ') only opens on the TV.'; return; }
+  const bridge = new PalmServiceBridge();
+  bridge.onservicecallback = (res) => {
+    const r = JSON.parse(res);
+    $('msg').textContent = r.returnValue ? '' : 'Could not open ' + name + ': ' + (r.errorText || 'unknown error');
+  };
+  launch.bridge = bridge; // keep it alive until the reply arrives
+  bridge.call('luna://com.webos.applicationManager/launch', JSON.stringify({ id }));
+}
+
+const ORDER = 'tvhome-order';
+let reordering = false, held = null; // held: name of the tile being moved
+const HINT = () => held ? 'Left and Right move ' + held + '. OK drops it. Back finishes.' : 'Pick a tile with OK to move it. Back finishes.';
+
+// saved names first, in their order; apps added since then keep their place at the end
+function ordered(apps, names) {
+  const rank = (a) => { const i = names.indexOf(a[0]); return i < 0 ? names.length : i; };
+  return [...apps].sort((a, b) => rank(a) - rank(b));
+}
+function shift(list, from, to) {
+  const out = [...list];
+  out.splice(Math.max(0, Math.min(to, out.length - 1)), 0, ...out.splice(from, 1));
+  return out;
+}
+console.assert(String(shift([1, 2, 3], 0, 2)) === '2,3,1' && String(shift([1, 2, 3], 0, -1)) === '1,2,3' &&
+  String(ordered([['a'], ['b'], ['c']], ['c', 'gone', 'a'])) === 'c,a,b', 'reorder');
+
+function moveHeld(to) {
+  APPS.splice(0, APPS.length, ...shift(APPS, APPS.findIndex((a) => a[0] === held), to));
+  try { localStorage.setItem(ORDER, JSON.stringify(APPS.map((a) => a[0]))); } catch (err) { /* order lasts until the app closes */ }
+  render();
+}
+function pick(name) {
+  const moving = held || name;
+  if (!held) held = name;
+  else {
+    if (held !== name) moveHeld(APPS.findIndex((a) => a[0] === name)); // pointer: drop onto another tile
+    held = null;
+  }
+  render();
+  focusAt(0, APPS.findIndex((a) => a[0] === moving));
+  $('msg').textContent = HINT();
+}
+function setReordering(on) {
+  reordering = on; held = null;
+  $('reorder').textContent = on ? 'Done' : 'Reorder';
+  render();
+  if (on) focusAt(0, 0);
+  $('msg').textContent = on ? HINT() : '';
+}
+
+function paint() {
+  const item = slides[slide % (slides.length || 1)];
+  $('title').textContent = item ? item.title : fallback[0];
+  $('desc').textContent = item ? item.overview : fallback[3];
+  $('hero').style.backgroundColor = fallback[2];
+  banner(item && item.backdrop ? IMG + 'w1280' + item.backdrop : '');
+}
+// waits for the remote to settle, then swaps only once the picture has arrived
+let wanted = '', timer;
+function banner(url) {
+  if (url === wanted) return;
+  wanted = url;
+  clearTimeout(timer);
+  if (!url) { $('hero').style.backgroundImage = 'none'; return; }
+  timer = setTimeout(() => {
+    const img = new Image();
+    const done = (css) => { if (url === wanted) $('hero').style.backgroundImage = css; };
+    img.onload = () => {
+      done('url("' + url + '")');
+      const next = url === wanted && slides.length > 1 && slides[(slide + 1) % slides.length].backdrop;
+      if (next) new Image().src = IMG + 'w1280' + next; // ready before the rotation reaches it
+    };
+    img.onerror = () => done('none');
+    img.src = url;
+  }, 300);
+}
+function show(list, app) { slides = list; slide = 0; fallback = app; paint(); }
+setInterval(() => { if (!still && slides.length > 1) { slide++; paint(); } }, 8000);
+
+function button(row, cls, label, onFocus, onClick) {
+  const b = document.createElement('button');
+  b.className = cls;
+  b.textContent = label;
+  const r = grid.length, c = row.length;
+  b.onfocus = () => { pos = [r, c]; onFocus(); };
+  b.onmouseenter = () => b.focus({ preventScroll: true }); // no scrolling under the pointer
+  b.onclick = onClick;
+  row.push(b);
+  return b;
+}
+function section(heading, buttons) {
+  const s = document.createElement('section'), h = document.createElement('h2'), t = document.createElement('div');
+  h.textContent = heading; t.className = 'track';
+  t.append(...buttons);
+  s.append(h, t);
+  $('rows').appendChild(s);
+}
+
+function render() {
+  const keep = pos;
+  $('rows').textContent = ''; grid = [];
+
+  const apps = [];
+  for (const app of APPS) {
+    const [name, id, colour] = app;
+    const b = button(apps, 'app', name, () => show(data.services[name] || [], app),
+      () => reordering ? pick(name) : launch(name, id));
+    if (name === held) b.classList.add('held');
+    b.style.background = colour;
+    addGraphic(b, name);
+  }
+  section('Apps', apps); grid.push(apps);
+
+  for (const app of APPS) {
+    const items = data.services[app[0]];
+    if (!items || !items.length) continue;
+    const row = [];
+    for (const item of items) {
+      const b = button(row, 'poster', item.title, () => show([item], app), () => { if (!reordering) launch(app[0], app[1]); });
+      if (item.poster) b.dataset.poster = item.poster; // loaded by loadNear()
+    }
+    section('Popular on ' + app[0], row); grid.push(row);
+  }
+  const heldAt = APPS.findIndex((a) => a[0] === held); // a refresh must not drop the held tile
+  if (!$('credits').hidden) return;
+  if (held) focusAt(0, heldAt); else focusAt(Math.min(keep[0], grid.length - 1), keep[1]);
+}
+
+function focusAt(r, c) {
+  c = Math.max(0, Math.min(c, grid[r].length - 1));
+  const b = grid[r][c];
+  b.focus({ preventScroll: true });
+  const t = b.parentElement, left = b.offsetLeft - t.offsetLeft;
+  if (left - 96 < t.scrollLeft) t.scrollLeft = left - 96;
+  else if (left + b.offsetWidth + 96 > t.scrollLeft + t.clientWidth) t.scrollLeft = left + b.offsetWidth + 96 - t.clientWidth;
+  $('rows').style.transform = 'translateY(' + -t.parentElement.offsetTop + 'px)';
+  loadNear(r);
+}
+
+// only the focused row and its neighbours, about a screen and a half wide
+function loadNear(r) {
+  for (const row of grid.slice(Math.max(0, r - 1), r + 3)) {
+    const track = row[0].parentElement;
+    const first = Math.floor(track.scrollLeft / 242); // 210px poster + 32px gap
+    for (const b of row.slice(Math.max(0, first - 2), first + 11)) {
+      if (!b.dataset.poster) continue;
+      b.classList.add('art');
+      b.style.backgroundImage = 'url("' + IMG + 'w342' + b.dataset.poster + '")';
+      delete b.dataset.poster;
+    }
+  }
+}
+
+function move([r, c], key, lengths) {
+  if (key === 'ArrowUp') r = Math.max(0, r - 1);
+  if (key === 'ArrowDown') r = Math.min(lengths.length - 1, r + 1);
+  if (key === 'ArrowLeft') c -= 1;
+  if (key === 'ArrowRight') c += 1;
+  return [r, Math.max(0, Math.min(c, lengths[r] - 1))];
+}
+console.assert(String(move([0, 0], 'ArrowLeft', [8, 3])) === '0,0' && String(move([0, 7], 'ArrowDown', [8, 3])) === '1,2' &&
+  String(move([1, 0], 'ArrowDown', [8, 3])) === '1,0', 'row navigation');
+
+addEventListener('keydown', (e) => {
+  const open = !$('credits').hidden;
+  if (e.keyCode === 461 || e.key === 'Escape') { // TV remote Back
+    if (open) closeCredits(); else if (reordering) setReordering(false); else window.close();
+    return;
+  }
+  if (!e.key.startsWith('Arrow')) return; // OK/Enter clicks the focused button natively
+  e.preventDefault();
+  if (open) return;
+  if (held) { // up and down do nothing while a tile is picked up
+    const at = APPS.findIndex((a) => a[0] === held);
+    if (e.key === 'ArrowLeft') moveHeld(at - 1);
+    if (e.key === 'ArrowRight') moveHeld(at + 1);
+    return;
+  }
+  if (document.activeElement.parentElement === $('footer')) {
+    if (e.key === 'ArrowUp') focusAt(...pos);
+    if (e.key === 'ArrowLeft') $('reorder').focus();
+    if (e.key === 'ArrowRight') $('about').focus();
+    return;
+  }
+  if (e.key === 'ArrowDown' && pos[0] === grid.length - 1) { $('reorder').focus(); return; }
+  focusAt(...move(pos, e.key, grid.map((row) => row.length)));
+});
+addEventListener('wheel', (e) => { // Magic Remote scroll wheel
+  if ($('credits').hidden && !held) focusAt(...move(pos, e.deltaY > 0 ? 'ArrowDown' : 'ArrowUp', grid.map((row) => row.length)));
+});
+function closeCredits() { $('credits').hidden = true; $('about').focus(); }
+$('about').onclick = () => { $('credits').hidden = false; $('close').focus(); };
+$('close').onclick = closeCredits;
+$('reorder').onclick = () => setReordering(!reordering);
+
+async function tmdb(path, params) {
+  const url = new URL(API + path);
+  url.search = new URLSearchParams({ api_key: CONFIG.tmdbKey, ...params });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('TMDB error ' + res.status + (res.status === 401 ? ': check the key in config.js' : ''));
+  return (await res.json()).results || [];
+}
+const tidy = (list) => list.filter((x) => x.poster_path && x.backdrop_path && !x.adult).map((x) => ({
+  title: x.title || x.name, overview: x.overview || '', poster: x.poster_path, backdrop: x.backdrop_path,
+}));
+
+// TMDB scores series far above films, so a combined popularity sort would hide every film
+const alternate = (a, b) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter(Boolean);
+console.assert(String(alternate([1, 3, 4], [2])) === '1,2,3,4', 'alternate films and series');
+
+async function load() {
+  const region = { watch_region: CONFIG.region };
+  const providers = await tmdb('watch/providers/movie', region);
+  const fresh = { services: {}, logos: {} };
+  const missing = [];
+  await Promise.all(APPS.filter((a) => a[4]).map(async ([name, , , , pattern]) => {
+    const found = providers.find((p) => pattern.test(p.provider_name));
+    if (!found) { missing.push(name); return; }
+    fresh.logos[name] = found.logo_path;
+    const params = { ...region, with_watch_providers: found.provider_id, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
+    try {
+      const lists = await Promise.all([tmdb('discover/movie', params), tmdb('discover/tv', params)]);
+      fresh.services[name] = alternate(...lists.map(tidy)).slice(0, 20);
+    } catch (err) { // one failed service keeps its last good list
+      if (data.services[name]) fresh.services[name] = data.services[name];
+      missing.push(name);
+    }
+  }));
+  data = fresh;
+  try { localStorage.setItem(CACHE, JSON.stringify(data)); } catch (err) { /* storage full or blocked: cache is optional */ }
+  render();
+  if (!reordering) $('msg').textContent = missing.length ? 'No ' + CONFIG.region + ' list for: ' + missing.join(', ') : '';
+}
+
+const tick = () => {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('date').textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+};
+tick();
+setInterval(tick, 10000);
+
+try { data = JSON.parse(localStorage.getItem(CACHE)) || data; } catch (err) { /* bad cache: ignore */ }
+if (!CONFIG.tmdbKey) {
+  // placeholders so the layout works before a key is added
+  const sample = (n) => Array.from({ length: 12 }, (_, i) => ({ title: 'Sample ' + (i + 1), overview: 'Placeholder for a ' + n + ' title.' }));
+  data = { services: { Netflix: sample('Netflix'), 'Prime Video': sample('Prime Video'), 'Disney+': sample('Disney+') } };
+}
+try { APPS.splice(0, APPS.length, ...ordered(APPS, JSON.parse(localStorage.getItem(ORDER)) || [])); } catch (err) { /* bad saved order: keep the default */ }
+fallback = APPS[0];
+render();
+paint(); // the banner is never blank, even before the TV hands the page focus
+if (CONFIG.tmdbKey) {
+  load().catch((err) => { $('msg').textContent = (err.message.startsWith('TMDB') ? err.message : 'Could not reach TMDB') + '. Showing saved titles, if any.'; });
+} else {
+  $('msg').textContent = 'Sample artwork. Add your TMDB key in config.js.';
+}
+</script>
+</body>
+</html>
