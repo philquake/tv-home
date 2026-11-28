@@ -2,6 +2,8 @@
 
 An Apple TV style launcher app for LG webOS TVs, written as a single HTML page with no build step.
 
+**Status:** completed 28 November 2026. Installed on a 50UT7300PSA; no further features planned.
+
 ## Features
 
 - Rotating banner and "Popular on…" poster rows from TMDB for Netflix, Prime Video, Disney+ and HBO Max, by country.
@@ -62,7 +64,7 @@ Extend the Developer Mode session before it expires, or the TV removes the app.
 - A poster opens the service's app, not that specific title.
 - TMDB listed no Apple TV service for Jamaica, so that tile has no poster row.
 - Tested on a 50UT7300PSA. App ids may differ on other TVs; edit `APPS` in `tv-home/index.html`.
-- To do: TMDB logo on the About screen, and a real app icon.
+- Not done: the TMDB logo on the About screen (TMDB's terms ask for it), and a real app icon.
 
 ## Credits
 
