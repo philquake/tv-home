@@ -28,7 +28,17 @@
   .app svg { fill:none; stroke:#fff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   .poster { width:210px; height:315px; background-size:cover; background-position:center; overflow:hidden; font-size:26px; }
   .poster.art { font-size:0; } /* title stays as the accessible name */
-  #msg { position:absolute; left:96px; right:420px; bottom:14px; font-size:24px; text-shadow:0 0 8px #000; }
+  #now { display:flex; align-items:center; gap:28px; }
+  #find { font-size:24px; padding:8px 24px; }
+  #search { position:absolute; top:0; left:0; width:1920px; height:1080px; background:#0a0a0ff7; z-index:2; }
+  #search[hidden] { display:none; }
+  #search form { margin:54px 96px 12px; display:flex; gap:24px; }
+  #query { width:900px; font:36px Inter,"LG Smart UI",sans-serif; padding:14px 24px; border-radius:16px; border:3px solid #64748b; background:#1e2233; color:#fff; }
+  #query:focus { outline:5px solid #fff; }
+  #search form button { padding:0 40px; }
+  #found { margin:0 96px; font-size:28px; height:36px; }
+  #results { display:flex; flex-wrap:wrap; gap:32px; padding:18px 96px; }
+  #msg { z-index:3; position:absolute; left:96px; right:420px; bottom:14px; font-size:24px; text-shadow:0 0 8px #000; }
   #footer { position:absolute; right:96px; bottom:10px; display:flex; gap:20px; }
   #footer button { font-size:22px; padding:8px 20px; }
   .app.held { outline:6px dashed #ffd54a; transform:translateY(-14px) scale(1.1); }
@@ -41,11 +51,16 @@
 </head>
 <body>
 <div id="hero"></div><div id="shade"></div>
-<header><span id="date"></span><span id="clock"></span></header>
+<header><span id="date"></span><span id="now"><button id="find">Search</button><span id="clock"></span></span></header>
 <div id="heroText"><h1 id="title"></h1><p id="desc"></p></div>
 <main id="view"><div id="rows"></div></main>
 <div id="msg" role="status"></div>
 <div id="footer"><button id="reorder">Reorder</button><button id="about">About</button></div>
+<div id="search" role="dialog" aria-modal="true" aria-label="Search" hidden>
+  <form id="searchForm"><input id="query" type="search" aria-label="Film or series title" placeholder="Film or series title" autocomplete="off"><button>Search</button></form>
+  <p id="found" role="status"></p>
+  <div id="results"></div>
+</div>
 <div id="credits" role="dialog" aria-modal="true" aria-label="About" hidden>
   <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
   <p>Film and TV data and images: TMDB (themoviedb.org)</p>
@@ -186,7 +201,7 @@ function button(row, cls, label, onFocus, onClick) {
   b.className = cls;
   b.textContent = label;
   const r = grid.length, c = row.length;
-  b.onfocus = () => { pos = [r, c]; onFocus(); };
+  b.onfocus = () => { ask++; pos = [r, c]; onFocus(); };
   b.onmouseenter = () => b.focus({ preventScroll: true }); // no scrolling under the pointer
   b.onclick = onClick;
   row.push(b);
@@ -215,6 +230,15 @@ function render() {
   }
   section('Apps', apps); grid.push(apps);
 
+  if (data.trending && data.trending.length) {
+    const row = [];
+    for (const item of data.trending) {
+      const b = button(row, 'poster', item.title, () => show([item], TRENDING), () => { if (!reordering) openTitle(item); });
+      b.dataset.poster = item.poster;
+    }
+    section(TRENDING[0], row); grid.push(row);
+  }
+
   for (const app of APPS) {
     const items = data.services[app[0]];
     if (!items || !items.length) continue;
@@ -226,7 +250,7 @@ function render() {
     section('Popular on ' + app[0], row); grid.push(row);
   }
   const heldAt = APPS.findIndex((a) => a[0] === held); // a refresh must not drop the held tile
-  if (!$('credits').hidden) return;
+  if (overlayOpen()) return;
   if (held) focusAt(0, heldAt); else focusAt(Math.min(keep[0], grid.length - 1), keep[1]);
 }
 
@@ -265,7 +289,9 @@ function move([r, c], key, lengths) {
 console.assert(String(move([0, 0], 'ArrowLeft', [8, 3])) === '0,0' && String(move([0, 7], 'ArrowDown', [8, 3])) === '1,2' &&
   String(move([1, 0], 'ArrowDown', [8, 3])) === '1,0', 'row navigation');
 
+const PER_ROW = 7; // search results
 addEventListener('keydown', (e) => {
+  if (!$('search').hidden) { searchKeys(e); return; }
   const open = !$('credits').hidden;
   if (e.keyCode === 461 || e.key === 'Escape') { // TV remote Back
     if (open) closeCredits(); else if (reordering) setReordering(false); else window.close();
@@ -280,6 +306,8 @@ addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight') moveHeld(at + 1);
     return;
   }
+  if (document.activeElement === $('find')) { if (e.key === 'ArrowDown') focusAt(...pos); return; }
+  if (e.key === 'ArrowUp' && pos[0] === 0 && document.activeElement.parentElement !== $('footer')) { $('find').focus(); return; }
   if (document.activeElement.parentElement === $('footer')) {
     if (e.key === 'ArrowUp') focusAt(...pos);
     if (e.key === 'ArrowLeft') $('reorder').focus();
@@ -290,12 +318,100 @@ addEventListener('keydown', (e) => {
   focusAt(...move(pos, e.key, grid.map((row) => row.length)));
 });
 addEventListener('wheel', (e) => { // Magic Remote scroll wheel
-  if ($('credits').hidden && !held) focusAt(...move(pos, e.deltaY > 0 ? 'ArrowDown' : 'ArrowUp', grid.map((row) => row.length)));
+  if (!overlayOpen() && !held) focusAt(...move(pos, e.deltaY > 0 ? 'ArrowDown' : 'ArrowUp', grid.map((row) => row.length)));
 });
 function closeCredits() { $('credits').hidden = true; $('about').focus(); }
 $('about').onclick = () => { $('credits').hidden = false; $('close').focus(); };
 $('close').onclick = closeCredits;
 $('reorder').onclick = () => setReordering(!reordering);
+
+const overlayOpen = () => !$('credits').hidden || !$('search').hidden;
+const TRENDING = ['Trending this week', '', '#1c2340', ''];
+let ask = 0; // a newer focus or choice cancels a lookup still in flight, so nothing opens unexpectedly
+let searches = 0;
+
+// the first of our apps that streams the title
+const appFor = (names, apps) => apps.find((a) => a[4] && names.some((n) => a[4].test(n)));
+console.assert(appFor(['MUBI', 'Netflix'], [['A', 'a', '', '', /^Netflix$/]])[0] === 'A' &&
+  appFor(['MUBI'], [['A', 'a', '', '', /^Netflix$/], ['B']]) === undefined, 'find the app for a title');
+
+async function openTitle(item) {
+  if (!item.id || !CONFIG.tmdbKey) { $('msg').textContent = 'Add your TMDB key to look up where to watch.'; return; }
+  const mine = ++ask;
+  $('msg').textContent = 'Checking where to watch ' + item.title + '…';
+  try {
+    const all = await tmdb(item.type + '/' + item.id + '/watch/providers', {});
+    if (mine !== ask) return;
+    const names = ((all[CONFIG.region] || {}).flatrate || []).map((p) => p.provider_name);
+    const app = appFor(names, APPS);
+    if (app) launch(app[0], app[1]);
+    else $('msg').textContent = item.title + (names.length ? ' is on ' + names.join(', ') + ', which has no tile here.'
+      : ': no subscription service listed for ' + CONFIG.region + '.');
+  } catch (err) {
+    if (mine === ask) $('msg').textContent = 'Could not check where to watch ' + item.title + '.';
+  }
+}
+
+async function search(text) {
+  const mine = ++searches;
+  $('results').textContent = '';
+  if (!CONFIG.tmdbKey) { $('found').textContent = 'Add your TMDB key in config.js to search.'; return; }
+  $('found').textContent = 'Searching…';
+  try {
+    const items = tidy(await tmdb('search/multi', { query: text, include_adult: false }), false).slice(0, PER_ROW * 2);
+    if (mine !== searches || $('search').hidden) return;
+    $('found').textContent = items.length ? 'OK opens the service that has it.' : 'No films or series found for "' + text + '".';
+    for (const item of items) {
+      const b = document.createElement('button');
+      b.className = 'poster art';
+      b.textContent = item.title;
+      b.style.backgroundImage = 'url("' + IMG + 'w342' + item.poster + '")';
+      b.onfocus = () => { ask++; $('msg').textContent = item.title; };
+      b.onmouseenter = () => b.focus();
+      b.onclick = () => openTitle(item);
+      $('results').appendChild(b);
+    }
+    if (items.length) $('results').firstChild.focus();
+  } catch (err) {
+    if (mine === searches) $('found').textContent = 'Search failed. Check the connection and try again.';
+  }
+}
+
+function openSearch() {
+  if (reordering) setReordering(false);
+  ask++;
+  $('msg').textContent = '';
+  $('search').hidden = false;
+  $('query').focus(); // the TV shows its keyboard for a focused text box
+}
+function closeSearch() {
+  ask++; searches++;
+  $('search').hidden = true;
+  $('msg').textContent = '';
+  $('find').focus();
+}
+function searchKeys(e) {
+  if (e.keyCode === 461 || e.key === 'Escape') { e.preventDefault(); closeSearch(); return; }
+  if (!e.key.startsWith('Arrow')) return;
+  const results = [...$('results').children];
+  const at = results.indexOf(document.activeElement);
+  if (at < 0) { // in the text box or on its button: left and right keep moving the cursor
+    if (e.key === 'ArrowDown' && results.length) { e.preventDefault(); results[0].focus(); }
+    else if (document.activeElement !== $('query') && e.key === 'ArrowLeft') $('query').focus();
+    else if (document.activeElement === $('query') && e.key === 'ArrowRight' && $('query').selectionStart === $('query').value.length) $('searchForm').lastElementChild.focus();
+    return;
+  }
+  e.preventDefault();
+  const to = at + ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -PER_ROW, ArrowDown: PER_ROW }[e.key]);
+  if (to < 0 && e.key === 'ArrowUp') $('query').focus();
+  else if (results[to]) results[to].focus();
+}
+$('find').onclick = openSearch;
+$('searchForm').onsubmit = (e) => {
+  e.preventDefault();
+  const text = $('query').value.trim();
+  if (text) search(text);
+};
 
 async function tmdb(path, params) {
   const url = new URL(API + path);
@@ -304,9 +420,13 @@ async function tmdb(path, params) {
   if (!res.ok) throw new Error('TMDB error ' + res.status + (res.status === 401 ? ': check the key in config.js' : ''));
   return (await res.json()).results || [];
 }
-const tidy = (list) => list.filter((x) => x.poster_path && x.backdrop_path && !x.adult).map((x) => ({
-  title: x.title || x.name, overview: x.overview || '', poster: x.poster_path, backdrop: x.backdrop_path,
-}));
+// mixed lists (trending, search) also return people, which are dropped
+const tidy = (list, needBackdrop = true) => list
+  .filter((x) => x.media_type !== 'person' && x.poster_path && (x.backdrop_path || !needBackdrop) && !x.adult)
+  .map((x) => ({
+    id: x.id, type: x.media_type || (x.title ? 'movie' : 'tv'),
+    title: x.title || x.name, overview: x.overview || '', poster: x.poster_path, backdrop: x.backdrop_path,
+  }));
 
 // TMDB scores series far above films, so a combined popularity sort would hide every film
 const alternate = (a, b) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter(Boolean);
@@ -324,12 +444,17 @@ async function load() {
     const params = { ...region, with_watch_providers: found.provider_id, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
     try {
       const lists = await Promise.all([tmdb('discover/movie', params), tmdb('discover/tv', params)]);
-      fresh.services[name] = alternate(...lists.map(tidy)).slice(0, 20);
+      fresh.services[name] = alternate(...lists.map((list) => tidy(list))).slice(0, 20);
     } catch (err) { // one failed service keeps its last good list
       if (data.services[name]) fresh.services[name] = data.services[name];
       missing.push(name);
     }
   }));
+  try {
+    fresh.trending = tidy(await tmdb('trending/all/week', {})).slice(0, 20);
+  } catch (err) { // keep last week's list
+    fresh.trending = data.trending;
+  }
   data = fresh;
   try { localStorage.setItem(CACHE, JSON.stringify(data)); } catch (err) { /* storage full or blocked: cache is optional */ }
   render();
